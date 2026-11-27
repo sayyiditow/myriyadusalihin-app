@@ -78,8 +78,49 @@
             : searchHadiths(searchQuery, translatedContent),
     )
 
+    // Deep link: ?h=<hadith number> opens that hadith directly
+    const linkedHadith = browser
+        ? Number(new URLSearchParams(location.search).get('h'))
+        : 0
+
     let currentIndex = $state(0)
     let currentHadith = $derived(filteredHadiths[currentIndex])
+
+    // Keep the address bar shareable while reading (not while searching)
+    $effect(() => {
+        if (!browser || !currentHadith || searchQuery.trim() !== '') return
+        const url = new URL(location.href)
+        url.searchParams.set('h', String(currentHadith.number))
+        history.replaceState(history.state, '', url)
+    })
+
+    let showCopied = $state(false)
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let copiedTimer
+
+    async function shareHadith() {
+        const url = new URL(location.href)
+        url.search = ''
+        url.hash = ''
+        url.searchParams.set('h', String(currentHadith.number))
+        const title = `${ui('hadithLabel', lang)} #${currentHadith.number}`
+        if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+            try {
+                await navigator.share({ title, url: url.href })
+                return
+            } catch (e) {
+                if (e instanceof DOMException && e.name === 'AbortError') return
+            }
+        }
+        try {
+            await navigator.clipboard.writeText(url.href)
+            showCopied = true
+            clearTimeout(copiedTimer)
+            copiedTimer = setTimeout(() => (showCopied = false), 1800)
+        } catch (e) {
+            prompt(title, url.href)
+        }
+    }
 
     // Reading progress - 3 slots system
     const STORAGE_KEY = 'riyadusSalihin_reading_slots'
@@ -290,6 +331,13 @@
             }
         } catch (e) {
             // Ignore localStorage errors
+        }
+        // A shared link wins over the saved reading position
+        if (linkedHadith) {
+            const linkedIndex = allHadiths.findIndex(
+                (h) => h.number === linkedHadith,
+            )
+            if (linkedIndex !== -1) currentIndex = linkedIndex
         }
         isRestored = true // Allow saving now
     })
@@ -709,11 +757,49 @@
 
                     <!-- Hadith Content -->
                     <div class="flex flex-col gap-4 md:gap-6">
-                        <h2
-                            class="text-lg md:text-2xl font-semibold border-b border-white/5 pb-1 {lang === 'ur' ? 'text-right' : ''}"
+                        <div
+                            class="relative flex items-center justify-between gap-3 border-b border-white/5 pb-1"
                         >
-                            {ui('hadithLabel', lang)} #{currentHadith.number}
-                        </h2>
+                            <h2
+                                class="text-lg md:text-2xl font-semibold {lang === 'ur' ? 'text-right' : ''}"
+                            >
+                                {ui('hadithLabel', lang)} #{currentHadith.number}
+                            </h2>
+                            <button
+                                type="button"
+                                onclick={shareHadith}
+                                aria-label={ui('shareHadith', lang)}
+                                class="inline-flex items-center justify-center gap-1.5 h-8 w-8 md:w-auto md:px-3 rounded-lg border border-primary/35 text-primary text-sm hover:bg-primary/10 hover:border-primary active:scale-95 transition cursor-pointer"
+                            >
+                                <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    width="16"
+                                    height="16"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    aria-hidden="true"
+                                >
+                                    <circle cx="18" cy="5" r="3" />
+                                    <circle cx="6" cy="12" r="3" />
+                                    <circle cx="18" cy="19" r="3" />
+                                    <path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" />
+                                </svg>
+                                <span class="hidden md:inline">{ui('share', lang)}</span>
+                            </button>
+                            {#if showCopied}
+                                <div
+                                    role="status"
+                                    class="absolute right-0 top-full mt-2 z-10 bg-[#2a2a2a] border border-primary/50 text-text-main text-sm rounded-lg px-3 py-2"
+                                    transition:fly={{ y: -6, duration: 150 }}
+                                >
+                                    {ui('linkCopied', lang)}
+                                </div>
+                            {/if}
+                        </div>
 
                         <div class="text-right -mt-3">
                             <p
